@@ -110,11 +110,12 @@ export const profile = {
   ],
 
   // Repos shown as cards. Description, language, stars and site come from
-  // GitHub; `blurb` replaces the description when the repo has none.
+  // GitHub; `blurb` replaces the description when the repo has none. Public
+  // repos only: the build stops on a private one.
   projects: [
     { repo: "clearspace" },
-    { repo: "fundbox", blurb: "Multi-tenant SaaS for savings groups: dues, investments and reports. Mobile-first, in Bangla. Go + PostgreSQL + Next.js." },
-    { repo: "claude-skills" },
+    { repo: "BuddyScript-Full-Stack", blurb: "A full-stack social app: React and Vite on the front, Node.js and AdonisJS on the back." },
+    { repo: "Mobile-Store-MERN-First-Project", blurb: "A MERN mobile-phone store: browse, buy and manage phones, with sign-in, product listings and orders." },
     { repo: "Video-Tracker-Team", blurb: "A React video component on VidStack that tracks how people watch: plays, seeks, pauses and drop-off." },
   ],
 };

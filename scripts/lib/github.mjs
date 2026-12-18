@@ -41,10 +41,12 @@ export async function loadGitHub(profile) {
   const repoQuery = profile.projects
     .map(
       (p, i) =>
-        `p${i}: repository(owner: "${p.owner ?? profile.login}", name: "${p.repo}") { name url description homepageUrl stargazerCount forkCount pushedAt primaryLanguage { name color } }`,
+        `p${i}: repository(owner: "${p.owner ?? profile.login}", name: "${p.repo}") { name url description homepageUrl isPrivate stargazerCount forkCount pushedAt primaryLanguage { name color } }`,
     )
     .join("\n");
   const repos = await graphql(`query { ${repoQuery} }`);
+  const hidden = Object.values(repos).filter((r) => r.isPrivate).map((r) => r.name);
+  if (hidden.length) throw new Error(`Private repos can't be featured (visitors get a 404): ${hidden.join(", ")}`);
 
   const lastYear = flatten(user.contributionsCollection.contributionCalendar);
   const yearly = years.map((y) => ({ year: y, total: byYear[`y${y}`].contributionCalendar.totalContributions, days: flatten(byYear[`y${y}`].contributionCalendar) }));
