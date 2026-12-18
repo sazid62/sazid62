@@ -1,112 +1,84 @@
-// Builds the profile: fetches data from GitHub, draws every card in four
-// variants (light, dark, wide, phone) into assets/, and writes README.md.
+// Builds the profile README: reads the contribution calendar from GitHub,
+// draws every panel as SVG (light and dark, desktop and phone) into assets/,
+// and writes README.md. No dependencies.
 //   node scripts/build.mjs        (needs GITHUB_TOKEN, or a `gh` login)
 import { createHash } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { activity, year } from "./cards/activity.mjs";
-import { badge } from "./cards/badge.mjs";
-import { focus } from "./cards/focus.mjs";
-import { header } from "./cards/header.mjs";
-import { project, projectLayout } from "./cards/project.mjs";
-import { stack } from "./cards/stack.mjs";
-import { stats } from "./cards/stats.mjs";
-import { loadGitHub } from "./lib/github.mjs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { THEMES, esc, fmt, r1 } from "./lib/draw.mjs";
+import { loadGitHub, profileViews } from "./lib/github.mjs";
 import { loadIcons } from "./lib/icons.mjs";
-import { doc, esc, heading, themes } from "./lib/svg.mjs";
-import { profile } from "./profile.config.mjs";
+import * as panel from "./lib/panels.mjs";
+import { profile as p } from "./profile.config.mjs";
 
 const ROOT = new URL("../", import.meta.url);
 const ASSETS = new URL("assets/", ROOT);
-const WIDE = 880;
-const PHONE = 440;
+// A hidden 1px image counts each visit; the build reads the total.
+const COUNTER = `https://visitor-badge.laobi.icu/badge?page_id=${p.login}.github-profile`;
 
-const gh = await loadGitHub(profile);
-const icon = await loadIcons([...profile.stack.flatMap((g) => g.items.map(([, s]) => s)), ...profile.links.map((l) => l.icon).filter((s) => !["link", "mail"].includes(s))]);
-const linkIcon = (l) => (["link", "mail"].includes(l.icon) ? null : icon(l.icon));
-
-await rm(ASSETS, { recursive: true, force: true });
-await mkdir(ASSETS, { recursive: true });
-
-// Draws one card in all four variants and returns its <picture>. File names
-// carry a content hash so GitHub's image cache never shows a stale card.
-async function picture(name, draw, { alt, width = "100%" }) {
-  const files = {};
-  for (const phone of [false, true]) {
-    for (const mode of ["light", "dark"]) {
-      const svg = draw({ t: themes[mode], phone, w: phone ? PHONE : WIDE });
-      const hash = createHash("sha256").update(svg).digest("hex").slice(0, 8);
-      const file = `${name}${phone ? "-phone" : ""}-${mode}.${hash}.svg`;
-      await writeFile(new URL(file, ASSETS), svg);
-      files[`${phone ? "phone-" : ""}${mode}`] = `assets/${file}`;
+const files = {};
+// Writes a panel's variants and returns a <picture> that picks between them.
+// File names carry a hash of the content, so GitHub's image cache never
+// serves an old one.
+function picture(name, draw, { width = "100%", alt } = {}) {
+  const src = {};
+  for (const theme of ["light", "dark"]) {
+    for (const phone of [false, true]) {
+      const body = draw(THEMES[theme], phone);
+      const variant = `${phone ? "phone-" : ""}${theme}`;
+      const file = `${name}-${variant}.${createHash("sha256").update(body).digest("hex").slice(0, 8)}.svg`;
+      files[file] = body;
+      src[variant] = `assets/${file}`;
     }
   }
-  return (
-    `<picture>` +
-    `<source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="${files["phone-dark"]}">` +
-    `<source media="(max-width: 600px)" srcset="${files["phone-light"]}">` +
-    `<source media="(prefers-color-scheme: dark)" srcset="${files.dark}">` +
-    `<img src="${files.light}" width="${width}" alt="${esc(alt)}">` +
-    `</picture>`
-  );
+  alt ??= draw(THEMES.light, false).match(/aria-label="([^"]*)"/)[1];
+  const narrow = "(max-width: 600px)";
+  return `<picture><source media="(prefers-color-scheme: dark) and ${narrow}" srcset="${src["phone-dark"]}">`
+    + `<source media="${narrow}" srcset="${src["phone-light"]}">`
+    + `<source media="(prefers-color-scheme: dark)" srcset="${src.dark}">`
+    + `<img src="${src.light}" width="${width}" alt="${alt.replace(/"/g, "&quot;")}"></picture>`;
 }
 
-const link = (url, inner) => `<a href="${esc(url)}">${inner}</a>`;
-const n = (v) => v.toLocaleString("en-US");
-const s = gh.stats;
+const pct = (share) => `${r1(share * 100)}%`;
+const linkList = (pairs) => pairs.map(([label, href]) => `<a href="${href}">${esc(label)}</a>`).join(" · ");
 
-// A heading without a card around it, to introduce the project grid.
-const sectionTitle = (label, title) => ({ t, w }) =>
-  doc({ w, h: 56, t, title, body: heading(4, 20, label, title, t), glow: false, frame: false });
+const [d, views] = await Promise.all([loadGitHub(p), profileViews(COUNTER)]);
+d.views = views;
+const logos = await loadIcons(p.stack.flatMap((g) => g.items.map(([, logo]) => logo)).filter((l) => !l.startsWith("icon:")));
 
-const out = [];
-out.push(`<!-- Generated by scripts/build.mjs and redrawn every night. Edit scripts/profile.config.mjs, not this file. -->`);
+const header = `<a href="${p.links[0].href}">${picture("brand", (t, ph) => panel.brand(p, t, ph), { width: pct(panel.nameShare(p)), alt: `${p.name}, ${p.role}` })}</a>`
+  + p.links.map((l, i) => `<a href="${l.href}">${picture(`pill-${l.key}`, (t, ph) => panel.pill(l, i === 0, t, ph), { width: pct(l.share), alt: l.label })}</a>`).join("");
 
-out.push(link(`https://github.com/${profile.login}`, await picture("header", (o) => header({ ...o, profile, gh }), {
-  alt: `Hi, I'm ${profile.name}, ${profile.role} at ${profile.company.name}. ${profile.tagline}`,
-})));
+const readme = [
+  "<!-- Generated by scripts/build.mjs and redrawn every night. Edit scripts/profile.config.mjs, not this file. -->",
+  "",
+  "<div>",
+  header,
+  "<br><br>",
+  picture("hero", (t, ph) => panel.hero(p, t, ph)),
+  "<br><br>",
+  picture("stats", (t, ph) => panel.stats(p, d, t, ph)),
+  "<br><br>",
+  picture("about", (t, ph) => panel.about(p, t, ph)),
+  "<br><br>",
+  picture("experience", (t, ph) => panel.experience(p, t, ph)),
+  "<br><br>",
+  picture("projects", (t, ph) => panel.projects(p, t, ph)),
+  `<sub>${linkList(p.productLinks)}</sub>`,
+  "<br><br>",
+  picture("open-source", (t, ph) => panel.openSource(p, d.repos, t, ph)),
+  `<sub>${linkList(p.openSource.map((o) => [o.name, `https://github.com/${o.owner ?? p.login}/${o.repo}`]))}</sub>`,
+  "<br><br>",
+  picture("stack", (t, ph) => panel.stack(p, logos, t, ph)),
+  "<br><br>",
+  picture("recent", (t, ph) => panel.recent(d, t, ph)),
+  "<br>",
+  `<sub>${linkList([...p.links.map((l) => [l.label, l.href]), ...p.moreLinks])} · Numbers redrawn every night by a GitHub Action.</sub><img src="${COUNTER}" width="1" height="1" alt="">`,
+  "</div>",
+  "",
+].join("\n");
 
-const badges = [];
-for (const [i, l] of profile.links.entries()) {
-  badges.push(link(l.url, await picture(`link-${i}`, (o) => badge({ ...o, link: l, icon: linkIcon(l) }), {
-    alt: `${l.label}: ${l.sub ?? l.url}`,
-    width: `${Math.floor(1000 / profile.links.length) / 10 - 0.6}%`,
-  })));
-}
-out.push(badges.join("&nbsp;"));
-
-out.push(await picture("stats", (o) => stats({ ...o, gh }), {
-  alt: `${n(gh.lastYearTotal)} contributions in the last 12 months. Current streak ${s.current.len} days, longest ${s.longest.len} days, ${n(s.total)} contributions since ${s.since}.`,
-}));
-out.push(await picture("activity", (o) => activity({ ...o, gh }), {
-  alt: `Contribution heatmap: ${n(gh.lastYearTotal)} contributions in the last 12 months, ${n(s.last30Total)} in the last 30 days.`,
-}));
-
-const history = [];
-for (const y of gh.yearly.filter((y) => y.total > 0)) {
-  history.push(await picture(`year-${y.year}`, (o) => year({ ...o, y }), { alt: `${n(y.total)} contributions in ${y.year}` }));
-}
-out.push(`<details><summary><b>Contribution history</b>, year by year since ${s.since}</summary><br>\n\n${history.join("\n\n")}\n\n</details>`);
-
-out.push(await picture("focus", (o) => focus({ ...o, profile }), {
-  alt: `What I work on: ${profile.focus.map((f) => `${f.title}. ${f.body}`).join(" ")}`,
-}));
-out.push(await picture("stack", (o) => stack({ ...o, profile, icon }), {
-  alt: `Tech I use. ${profile.stack.map((g) => `${g.group}: ${g.items.map(([l]) => l).join(", ")}`).join(". ")}.`,
-}));
-
-out.push(await picture("projects-title", sectionTitle("Selected work", "Projects"), { alt: "Projects" }));
-const heights = { false: 0, true: 0 };
-for (const p of gh.projects) for (const phone of [false, true]) heights[phone] = Math.max(heights[phone], projectLayout(p, phone).h);
-const cards = [];
-for (const [i, p] of gh.projects.entries()) {
-  cards.push(link(p.url, await picture(`project-${i}`, (o) => project({ ...o, p, h: heights[o.phone] }), {
-    alt: `${p.name}: ${p.description || p.blurb || ""}`,
-    width: "49.2%",
-  })));
-}
-for (let i = 0; i < cards.length; i += 2) out.push(cards.slice(i, i + 2).join("&nbsp;"));
-
-out.push(`<sub>Cards drawn from live GitHub data by <a href="scripts/build.mjs">scripts/build.mjs</a> and redrawn every night by a GitHub Action.</sub>`);
-
-await writeFile(new URL("README.md", ROOT), `${out.map((b, i) => (/^<(!--|details)/.test(b) ? b : `<p>${b}</p>`)).join("\n\n")}\n`);
-console.log(`Built ${profile.login}: ${n(gh.lastYearTotal)} contributions in 12 months, streak ${s.current.len}, ${gh.projects.length} projects.`);
+mkdirSync(ASSETS, { recursive: true });
+for (const f of readdirSync(ASSETS)) if (!files[f]) rmSync(new URL(f, ASSETS));
+for (const [f, body] of Object.entries(files)) writeFileSync(new URL(f, ASSETS), body);
+writeFileSync(new URL("README.md", ROOT), readme);
+console.log(`README.md and ${Object.keys(files).length} SVGs written: ${fmt(d.yearTotal)} contributions in the last year, active on ${d.activeDays} of ${d.totalDays} days, longest streak ${d.longest.len}.`);

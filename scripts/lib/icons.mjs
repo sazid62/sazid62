@@ -3,7 +3,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 
 const CACHE = new URL("../icons.json", import.meta.url);
-const CDN = "https://cdn.jsdelivr.net/npm/simple-icons@15";
+const CDN = "https://cdn.jsdelivr.net/npm/simple-icons@16";
 
 export async function loadIcons(slugs) {
   const cache = JSON.parse(await readFile(CACHE, "utf8").catch(() => "{}"));
